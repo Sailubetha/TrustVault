@@ -1,37 +1,59 @@
-
-require('dotenv').config();
-
-const express = require('express');
-const helmet = require('helmet');
-const cors = require('cors');
-const connectDB = require('./config/db');
-
-const app = express();
-
-app.use(helmet());
-
-app.use(cors({
-  origin: process.env.CLIENT_URL,
-  credentials: true
-}));
-
-app.use(express.json({ limit: '1mb' }));
-
-app.get('/api/health', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'TrustVault API is running'
-  });
-});
+const { loadEnv, validateEnv } = require('./config/env');
+const { connectDB, disconnectDB } = require('./config/db');
+const { createApp } = require('./app');
 
 const startServer = async () => {
-  await connectDB();
+  loadEnv();
 
-  const PORT = process.env.PORT || 5000;
+  let config;
+  try {
+    config = validateEnv(process.env, {
+      requireDatabase: true,
+      requireClientUrl: true,
+      requireSessionSecret: true,
+    });
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
 
-  app.listen(PORT, () => {
-    console.log(`TrustVault API running on port ${PORT}`);
+  try {
+    await connectDB(config.mongoUri);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+
+  const app = createApp({
+    clientUrl: config.clientUrl,
+    isProduction: config.isProduction,
+    sessionSecret: config.sessionSecret,
+    cookieSameSite: config.cookieSameSite,
   });
+
+  const server = app.listen(config.port, () => {
+    console.log(`TrustVault API running on port ${config.port} (${config.nodeEnv})`);
+  });
+
+  const shutdown = async (signal) => {
+    console.log(`${signal} received, shutting down gracefully`);
+    server.close(async () => {
+      try {
+        await disconnectDB();
+      } finally {
+        process.exit(0);
+      }
+    });
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  return server;
 };
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { startServer };

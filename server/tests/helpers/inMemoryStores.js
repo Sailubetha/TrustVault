@@ -1,0 +1,135 @@
+const crypto = require('crypto');
+const session = require('express-session');
+const { User } = require('../../src/models/User');
+
+/**
+ * Isolated express-session Store for offline unit/Supertest testing.
+ * Never used in application source code.
+ */
+class TestSessionStore extends session.Store {
+  constructor() {
+    super();
+    this.sessions = new Map();
+  }
+
+  get(sid, callback) {
+    const raw = this.sessions.get(sid);
+    if (!raw) return callback(null, null);
+    try {
+      return callback(null, JSON.parse(raw));
+    } catch (err) {
+      return callback(err);
+    }
+  }
+
+  set(sid, sess, callback) {
+    try {
+      this.sessions.set(sid, JSON.stringify(sess));
+      return callback && callback(null);
+    } catch (err) {
+      return callback && callback(err);
+    }
+  }
+
+  destroy(sid, callback) {
+    this.sessions.delete(sid);
+    return callback && callback(null);
+  }
+
+  touch(sid, sess, callback) {
+    if (this.sessions.has(sid)) {
+      this.sessions.set(sid, JSON.stringify(sess));
+    }
+    return callback && callback(null);
+  }
+}
+
+/**
+ * Isolated in-memory user repository backed by Mongoose User schema validation
+ * for offline, repeatable Supertest suites.
+ */
+class InMemoryUserRepository {
+  constructor() {
+    this.records = new Map();
+  }
+
+  async create({ name, email, passwordHash }) {
+    const doc = new User({ name, email, passwordHash });
+    try {
+      await doc.validate();
+    } catch {
+      const err = new Error('Invalid user input');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    for (const existing of this.records.values()) {
+      if (existing.email === doc.email) {
+        const conflict = new Error('An account with that email already exists');
+        conflict.statusCode = 409;
+        conflict.code = 'DUPLICATE_EMAIL';
+        throw conflict;
+      }
+    }
+
+    const now = new Date();
+    const stored = {
+      _id: doc._id,
+      id: String(doc._id),
+      name: doc.name,
+      email: doc.email,
+      passwordHash: doc.passwordHash,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.records.set(stored.id, stored);
+    return this.toPublic(stored);
+  }
+
+  async findByEmailWithPasswordHash(email) {
+    const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    for (const record of this.records.values()) {
+      if (record.email === normalized) {
+        return {
+          user: this.toPublic(record),
+          passwordHash: record.passwordHash,
+        };
+      }
+    }
+    return null;
+  }
+
+  async findById(id) {
+    const record = this.records.get(String(id));
+    return record ? this.toPublic(record) : null;
+  }
+
+  getRawRecordByEmail(email) {
+    const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    for (const record of this.records.values()) {
+      if (record.email === normalized) {
+        return { ...record };
+      }
+    }
+    return null;
+  }
+
+  toPublic(record) {
+    return {
+      id: record.id,
+      name: record.name,
+      email: record.email,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+}
+
+const TEST_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+module.exports = {
+  TestSessionStore,
+  InMemoryUserRepository,
+  TEST_SESSION_SECRET,
+};

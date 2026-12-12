@@ -80,6 +80,65 @@ repository owner and the push succeeded.
 
 **Related commit:** `dc9118c` - Initial project setup for TrustVault.
 
+## Entry 6 - 12 December 2026
+**Area:** Project audit and Phase 0 foundation hardening
+
+**Prompt summary:** Inspect the repository structure, dependencies, configuration, and security gaps against TrustVault requirements; refactor backend startup, environment loading/validation, database error handling, `.env.example` templates, and Vite `/api` proxy without touching `.env` secrets.
+
+**Outcome:** Split Express app creation (`server/src/app.js`) from server startup (`server/src/server.js`), fixed `server/.env` path resolution regardless of working directory, added secret-safe environment and MongoDB error classification (`server/src/config/env.js`, `server/src/config/db.js`), restored Vite `.gitignore` rules, configured the `/api` dev proxy, and added baseline `node --test` + Supertest suites.
+
+**AI mistakes/corrections:** Initial Supertest CORS assertion failed because `cors` with a string `origin` still emits the configured `Access-Control-Allow-Origin` header on disallowed origins. Replaced the string option with an explicit origin allowlist callback so disallowed origins receive no CORS allow-origin header.
+
+**Related commit:** Pending.
+
+## Entry 7 - 12 December 2026
+**Area:** Authentication architecture, password hashing, and session fixation defense
+
+**Prompt summary:** Implement Phase 1 authentication (`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`) with Mongoose `User`, bcrypt hashing, MongoDB-backed `express-session` (`connect-mongo` v6), session regeneration on login, and isolated tests.
+
+**Outcome:** Created `User` schema storing only `passwordHash` (`select: false` and stripped in `toJSON`/`toObject`), normalized unique lowercase emails, server-side input validators enforcing bcrypt's 72-byte ceiling, generic `401` login failure messages with dummy-hash timing equalization, `req.session.regenerate` on login/register, and `req.session.destroy` + cookie clearing on logout. Configured `connect-mongo` v6 (`MongoStore.create`) with `httpOnly`, configurable `sameSite`, `secure` in production, and `trust proxy` support, refusing `MemoryStore` fallback.
+
+**AI mistakes/corrections:** Initial Mongoose test helper used `Document.prototype.validateSync()`, which emitted Mongoose 9 deprecation warnings. Switched validation checks to async `doc.validate()`.
+
+**Related commit:** Pending.
+
+## Entry 8 - 12 December 2026
+**Area:** Access security — CSRF protection, auth rate limiting, and session secret validation
+
+**Prompt summary:** Enforce rate limiting on login/registration, implement non-`csurf` CSRF protection for state-changing authenticated requests, validate strong `SESSION_SECRET` configuration, and verify all controls with automated Supertest tests.
+
+**Outcome:** Installed `express-rate-limit` on `/api/auth/login` and `/api/auth/register`, added a session-bound synchronizer CSRF token (`GET /api/auth/csrf-token` and `X-CSRF-Token` validation using `crypto.timingSafeEqual` on state-changing routes such as `/api/auth/logout`), enforced `SESSION_SECRET` minimum length/entropy checks in `validateEnv` without logging secrets, and verified all 22 backend tests (`node --test` + Supertest), client ESLint, and client production build.
+
+**AI mistakes/corrections:** No code defects during this step; verified that `npm install` required running outside the offline sandbox to reach the npm registry.
+
+**Related commit:** Pending.
+
+## Entry 9 - 12 December 2026
+**Area:** Pre-authentication CSRF hardening, rate-limit architecture assessment, and MongoStore verification
+
+**Prompt summary:** Implement Phase 1.1 security hardening: enforce pre-authentication session-bound CSRF tokens on `POST /api/auth/register` and `POST /api/auth/login` with token expiration and rotation, assess rate-limiting store architecture, and add a safe MongoDB-backed session verification procedure without exposing secrets.
+
+**Outcome:** Enforced `requireCsrf` (after rate limiters) on `POST /api/auth/register` and `POST /api/auth/login` using session-bound tokens from `GET /api/auth/csrf-token` (rate-limited at 60/15 min to prevent session-table flooding), added `csrfTokenExpiresAt` expiry enforcement, rotated tokens on register/login while destroying sessions and tokens on logout, bound `MongoStore` explicitly to `mongoose.connection.name`, added `server/scripts/verify-mongo-sessions.js` (`npm run verify:sessions`) for safe local Atlas verification, and retained single-instance `express-rate-limit` in-memory store with its horizontal-scaling limitation documented.
+
+**AI mistakes/corrections:** Checked `connect-mongo` v6 internals and noticed `con.db(options.dbName)` falls back to the URI default or `test` if `dbName` is omitted when passing `client`. Passed `resolvedDbName` explicitly from `mongoose.connection.name` and verified it against a mocked `MongoClient` in `config.test.js`.
+
+**Related commit:** Pending.
+
+## Entry 10 - 12 December 2026
+**Area:** Phase 1.1 verification script fix, lifecycle test, and live MongoDB Atlas session verification
+
+**Prompt summary:** Fix `Cannot destructure property 'port' of 'server.address(...)' as it is null.` in `server/scripts/verify-mongo-sessions.js`, ensure reliable ephemeral HTTP server startup/shutdown, add automated lifecycle tests, and record completed Phase 1.1 security hardening and live Atlas verification results.
+
+**Outcome:** Completed Phase 1.1 authentication security hardening and verification:
+- **Hardening summary:** Pre-authentication session-bound CSRF protection enforced on `POST /api/auth/register` and `POST /api/auth/login` (plus authenticated `POST /api/auth/logout`) using `X-CSRF-Token`, `csrfTokenExpiresAt` expiry checks, post-authentication token rotation, session destruction on logout, and constant-time validation via `crypto.timingSafeEqual`; `express-rate-limit` applied to `/api/auth/login`, `/api/auth/register`, and `/api/auth/csrf-token`; `MongoStore` explicitly configured with `dbName: 'trustvault'` and `collectionName: 'sessions'`.
+- **Verification script fix & test:** Replaced synchronous `server.address()` after `app.listen(0, '127.0.0.1')` with `startEphemeralServer` awaiting `'listening'` / `'error'` events and `closeServer` in `finally`, and added `server/tests/verifyScript.test.js` covering ephemeral server startup and cleanup.
+- **Automated test suite (offline/isolated stores & mocked `MongoClient`):** `26` passed, `0` failed, `0` skipped across `5` suites (`node --test` + Supertest).
+- **Live MongoDB Atlas verification (`npm run verify:sessions`, executed locally against Atlas):** Confirmed `MongoStore` active (`MemoryStore` disabled), target database `trustvault` and collection `sessions`, native TTL index (`expires=1`, `expireAfterSeconds=0`), configured TTL of `86400` seconds, session record persisted on synthetic registration, and session record removed and invalidated on logout.
+
+**AI mistakes/corrections:** `server/scripts/verify-mongo-sessions.js` initially called `server.address()` synchronously immediately after `app.listen(0, '127.0.0.1')` before socket binding completed, returning `null`. Corrected by awaiting the `http.Server` `'listening'` event via a Promise (`startEphemeralServer`) with `error` handling and guaranteed `finally` cleanup (`closeServer`).
+
+**Related commit:** Pending.
+
 ---
 
 ## Future entries
