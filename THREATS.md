@@ -245,7 +245,7 @@ This document describes the intended threat model and security controls.
 A planned mitigation must not be considered implemented until its
 corresponding code and tests have been completed.
 
-### Implemented & Verified Controls (through Phase 3)
+### Implemented & Verified Controls (through Phase 5)
 - **T1 (Unauthorized Account Access):**
   - *Automated tests (passing offline via `node --test` + Supertest with isolated test stores):* Password hashing using `bcryptjs` (cost `12` in runtime, `72`-byte input limit, `passwordHash` marked `select: false` and stripped in `toJSON`/`toObject`), normalized unique lowercase emails, generic `401` login failure messages with dummy-hash timing equalization, `req.session.regenerate()` during registration and login, `req.session.destroy()` and `tv.sid` cookie clearing during logout, and `express-rate-limit` on `/api/auth/login`, `/api/auth/register`, and `/api/auth/csrf-token`.
   - *Limitation:* Rate limiting currently uses `express-rate-limit`'s single-instance in-memory store (resets on restart/redeploy and is **not** distributed across multiple backend instances; a shared store such as Redis is required before horizontal scaling).
@@ -274,6 +274,14 @@ corresponding code and tests have been completed.
 - **T9 (Secrets & Configuration):**
   - *Automated tests:* `.env` excluded in `.gitignore`, `.env.example` placeholders maintained, and `validateEnv` enforces strong `SESSION_SECRET` (minimum `32` chars, entropy and placeholder checks), valid `MONGODB_URI`, and (when `requireSupabase: true`) valid `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_BUCKET` without printing secret values. Supabase client disables session persistence and token auto-refresh.
 
-### Pending Phases (Not Yet Implemented)
-- **T10 (Frontend UI & client-side XSS protections):** Planned for Phase 5; not yet implemented.
+- **T10 (Cross-Site Scripting & Client-Side Security):**
+  - *Frontend static checks & build verification (`eslint .` and `vite build` cleanly passing with 0 errors/warnings; no live browser E2E run executed yet in this environment):* All user-controlled fields (account names, emails, sanitized filenames, plain-text document previews rendered inside `<pre>`, sharing records, and audit metadata) are rendered as ordinary React JSX text with zero `dangerouslySetInnerHTML`. Sensitive state (`csrfToken`) is stored strictly in React state (verified zero `localStorage`, `sessionStorage`, `document.cookie`, or Supabase client usage in `client/src/`). Protected preview page images and authorized downloads are fetched via `credentials: 'include'` (`apiBlobRequest`) and managed with `URL.createObjectURL` + `URL.revokeObjectURL` cleanup on page transitions, modal close, and unmount.
+  - *Backend security headers (automated Supertest verification):* API responses apply `helmet()` security headers; file previews and downloads additionally set `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and restrictive `Content-Security-Policy` (`default-src 'none'` on preview pages; `default-src 'none'; sandbox` with `Content-Disposition: attachment` on downloads).
+  - *Limitations:* Client-side UI hiding (such as hiding the Download button when `canDownload === false`) is a UX convenience only and never a security boundary—authorization is always enforced by the server. Live browser integration tests against running backend/frontend servers remain pending local execution.
+
+### Verification Summary & Pending Live Integration
+- **Automated offline suites (`node --test`, 65 passing across 12 suites):** Verified Phases 0–4 using isolated in-memory repositories, `TestSessionStore`, mocked `MongoClient` checks, and `FakeSupabaseClient`.
+- **Frontend build & lint (`eslint .`, `vite build`):** Verified Phase 5.1–5.5 React client builds and lints cleanly with 0 errors/warnings.
+- **Live integration verified:** MongoDB Atlas `MongoStore` persistence, `trustvault.sessions`, native TTL index (`expires=1`, `expireAfterSeconds=0`), `86400`s TTL, and logout removal (`npm run verify:sessions`).
+- **Pending live integration:** End-to-end live Supabase Storage (`trustvault-documents`) round-trips, live MongoDB Atlas multi-document audit transactions, and live browser testing of the React client against the running Express server.
 

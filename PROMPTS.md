@@ -148,7 +148,7 @@ repository owner and the push succeeded.
 
 **AI mistakes/corrections:** Kept `requireSupabase` optional by default in `validateEnv` (and enabled it explicitly in `server/src/server.js`) so standalone session verification (`scripts/verify-mongo-sessions.js`) and isolated unit tests continue working without requiring Supabase variables when testing non-storage components.
 
-**Related commit:** Pending.
+**Related commit:** `1b0f943` - Implement private document uploads and ownership enforcement.
 
 ## Entry 12 - 13 December 2026
 **Area:** Phase 3 — Secure document sharing, permission enforcement, protected previews, and immediate revocation
@@ -159,7 +159,7 @@ repository owner and the push succeeded.
 
 **AI mistakes/corrections:** Smoke-testing `pdfjs-dist@6.5.438` revealed `doc.destroy is not a function` (fixed via `loadingTask.destroy()`), and initial Phase 3 integration runs hit `this.canvasFactory.getNoAlphaContext is not a function` in `pdfjs-dist` v6 and a disconnected `Share` query in `documents.test.js`. Added `getNoAlphaContext` and `_createCanvas` to `NodeCanvasFactory` and injected `InMemoryShareRepository` in `documents.test.js`.
 
-**Related commit:** Pending.
+**Related commit:** `c403593` - Implement secure document sharing and revocation.
 
 ## Entry 13 - 13 December 2026
 **Area:** Phase 4 — Tamper-evident audit logging, hash-chain verification, and owner audit history API
@@ -170,7 +170,18 @@ repository owner and the push succeeded.
 
 **AI mistakes/corrections:** A test edit in `server/tests/config.test.js` misplaced the Supabase `assert.throws` block outside its `it(...)` callback, causing a syntax error caught on test execution and corrected immediately.
 
-**Related commit:** Pending.
+**Related commit:** `9a1a89f` - Implement tamper-evident audit logging.
+
+## Entry 14 - 13 December 2026
+**Area:** Phase 5 (5.1–5.5) — React frontend for authentication, document dashboard, protected previews, sharing management, and audit verification
+
+**Prompt summary:** Implement the complete TrustVault React + Vite frontend across Phases 5.1–5.5: login/registration UI with session restoration (`GET /api/auth/me`) and in-memory CSRF token handling (`GET /api/auth/csrf-token`, `X-CSRF-Token`), document dashboard (`My Documents` and `Shared With Me`, multipart upload up to 10 MB, and confirmed deletion), protected document preview modal (PDF page images, PNG/JPEG images, plain text rendered as React text, and server-gated download), owner-only sharing management modal (grant `view`/`download` by email, permission updates, and confirmed revocation), and owner-only audit history & chain integrity verification modal.
+
+**Outcome:** Built modular client API helpers (`http.js` with `credentials: 'include'`, `FormData`, `AbortController`, and `apiBlobRequest`; `authApi.js`, `documentsApi.js`, `auditApi.js`), `AuthContext` + `useAuth` keeping CSRF tokens strictly in React state (no `localStorage`/`sessionStorage`/`document.cookie`), `AuthPage.jsx`, `AuthenticatedShell.jsx`, `UploadDocumentCard.jsx`, `DocumentDashboard.jsx`, `DocumentPreviewModal.jsx` (with `URL.revokeObjectURL` cleanup on page change and close), `ShareDocumentModal.jsx`, and `AuditHistoryModal.jsx` (explicitly distinguishing unverified, verified, failed, and unavailable states). Verified with `npm.cmd run lint` (0 errors, 0 warnings) and `npm.cmd run build` (50 modules built cleanly with 0 warnings); live browser E2E testing against running backend/frontend servers remains to be run locally.
+
+**AI mistakes/corrections:** Initial `AuthContext.jsx` implementation triggered `eslint-plugin-react-hooks` (`react-hooks/set-state-in-effect`) by calling a synchronous `setState` wrapper inside `useEffect`. Refactored startup session bootstrap to compute async state before updating React state with an unmount cancellation guard.
+
+**Related commit:** `9458253` - Implement complete secure document management frontend.
 
 ---
 
