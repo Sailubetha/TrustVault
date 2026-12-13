@@ -39,6 +39,7 @@ const destroySession = (req) =>
 const createAuthController = (options = {}) => {
   const {
     userRepo = userRepository,
+    auditService,
     bcryptCost = DEFAULT_BCRYPT_COST,
     isProduction = false,
     cookieSameSite = 'lax',
@@ -50,6 +51,14 @@ const createAuthController = (options = {}) => {
       const { name, email, password } = validateRegisterInput(req.body);
       const passwordHash = await bcrypt.hash(password, bcryptCost);
       const user = await userRepo.create({ name, email, passwordHash });
+
+      if (auditService) {
+        await auditService.recordEvent({
+          action: 'auth.registration',
+          actorId: user.id,
+          metadata: { email: user.email },
+        });
+      }
 
       await regenerateSession(req);
       req.session.userId = user.id;
@@ -75,9 +84,24 @@ const createAuthController = (options = {}) => {
       const passwordMatches = await bcrypt.compare(password, hashToCheck);
 
       if (!record || !passwordMatches) {
+        if (auditService) {
+          await auditService.recordDenialBestEffort({
+            action: 'access.denied',
+            actorId: record?.user?.id || null,
+            metadata: { reason: 'invalid_credentials', email },
+          });
+        }
         return res.status(401).json({
           success: false,
           message: 'Invalid email or password',
+        });
+      }
+
+      if (auditService) {
+        await auditService.recordEvent({
+          action: 'auth.login',
+          actorId: record.user.id,
+          metadata: { email: record.user.email },
         });
       }
 
@@ -98,6 +122,14 @@ const createAuthController = (options = {}) => {
 
   const logout = async (req, res, next) => {
     try {
+      const actorId = req.user?.id || req.session?.userId || null;
+      if (auditService) {
+        await auditService.recordEvent({
+          action: 'auth.logout',
+          actorId,
+        });
+      }
+
       await destroySession(req);
       res.clearCookie(SESSION_COOKIE_NAME, {
         httpOnly: true,

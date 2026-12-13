@@ -15,6 +15,8 @@ const WEAK_SECRET_PATTERNS = new Set([
   'your-session-secret',
   'replace-with-supabase-secret-key',
   '<replace-with-supabase-secret-key>',
+  'replace-with-audit-hmac-secret',
+  '<replace-with-64-plus-char-random-hex-secret>',
 ]);
 const MIN_SESSION_SECRET_LENGTH = 32;
 
@@ -65,6 +67,7 @@ const validateEnv = (env = process.env, options = {}) => {
     requireClientUrl = true,
     requireSessionSecret = true,
     requireSupabase = false,
+    requireAuditHmacSecret = false,
   } = options;
 
   const errors = [];
@@ -152,6 +155,18 @@ const validateEnv = (env = process.env, options = {}) => {
     errors.push('SUPABASE_BUCKET must be a valid lowercase bucket name.');
   }
 
+  const rawAuditHmacSecret =
+    typeof env.AUDIT_HMAC_SECRET === 'string' ? env.AUDIT_HMAC_SECRET.trim() : '';
+  if (requireAuditHmacSecret && !rawAuditHmacSecret) {
+    errors.push('AUDIT_HMAC_SECRET is required.');
+  } else if (rawAuditHmacSecret && !isStrongSecret(rawAuditHmacSecret)) {
+    errors.push(
+      `AUDIT_HMAC_SECRET must be at least ${MIN_SESSION_SECRET_LENGTH} characters with sufficient entropy and not a placeholder.`
+    );
+  } else if (rawAuditHmacSecret && rawSessionSecret && rawAuditHmacSecret === rawSessionSecret) {
+    errors.push('AUDIT_HMAC_SECRET must be separate from SESSION_SECRET.');
+  }
+
   if (errors.length > 0) {
     const err = new Error(`Environment configuration error:\n- ${errors.join('\n- ')}`);
     err.code = 'ENV_VALIDATION_ERROR';
@@ -170,6 +185,7 @@ const validateEnv = (env = process.env, options = {}) => {
     supabaseUrl: rawSupabaseUrl || undefined,
     supabaseSecretKey: rawSupabaseSecretKey || undefined,
     supabaseBucket: rawSupabaseBucket,
+    auditHmacSecret: rawAuditHmacSecret || undefined,
   };
 };
 

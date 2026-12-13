@@ -3,6 +3,8 @@ const session = require('express-session');
 const { User } = require('../../src/models/User');
 const { Document } = require('../../src/models/Document');
 const { Share } = require('../../src/models/Share');
+const { AuditEvent } = require('../../src/models/AuditEvent');
+const { GENESIS_HASH, GLOBAL_CHAIN_ID } = require('../../src/models/AuditChainHead');
 
 /**
  * Isolated express-session Store for offline unit/Supertest testing.
@@ -139,6 +141,7 @@ class InMemoryUserRepository {
 }
 
 const TEST_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const TEST_AUDIT_HMAC_SECRET = crypto.randomBytes(32).toString('hex');
 
 /**
  * Isolated in-memory document repository backed by Mongoose Document validation.
@@ -396,6 +399,18 @@ class InMemoryShareRepository {
     return null;
   }
 
+  async findByIdAndOwner({ shareId, documentId, ownerId }) {
+    const record = this.records.get(String(shareId));
+    if (
+      !record ||
+      record.documentId !== String(documentId) ||
+      record.ownerId !== String(ownerId)
+    ) {
+      return null;
+    }
+    return { ...record };
+  }
+
   async findAllByDocumentAndOwner(documentId, ownerId) {
     return Array.from(this.records.values())
       .filter(
@@ -460,11 +475,128 @@ class InMemoryShareRepository {
   }
 }
 
+/**
+ * Isolated in-memory audit repository simulating atomic MongoDB transaction
+ * chain appends, duplicate/conflict retries, and Mongoose AuditEvent validation.
+ */
+class InMemoryAuditRepository {
+  constructor() {
+    this.events = [];
+    this.head = {
+      _id: GLOBAL_CHAIN_ID,
+      lastSeq: 0,
+      lastHash: GENESIS_HASH,
+      updatedAt: new Date(),
+    };
+    this.failNextAppend = false;
+    this.simulateConflictOnce = false;
+    this._mutex = Promise.resolve();
+  }
+
+  async appendAtomic(buildEvent) {
+    const run = async () => {
+      if (this.failNextAppend) {
+        this.failNextAppend = false;
+        const err = new Error('Simulated audit persistence failure');
+        err.statusCode = 500;
+        throw err;
+      }
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (this.simulateConflictOnce) {
+          this.simulateConflictOnce = false;
+          continue; // Simulate WriteConflict retry before committing
+        }
+
+        const nextSeq = this.head.lastSeq + 1;
+        const prevHash = this.head.lastHash;
+        const eventData = buildEvent({ seq: nextSeq, prevHash });
+
+        const doc = new AuditEvent(eventData);
+        await doc.validate();
+
+        if (this.events.some((e) => e.seq === eventData.seq)) {
+          const dupErr = new Error('Duplicate audit sequence');
+          dupErr.code = 11000;
+          throw dupErr;
+        }
+
+        const stored = {
+          _id: doc._id,
+          id: String(doc._id),
+          eventId: doc.eventId,
+          seq: doc.seq,
+          action: doc.action,
+          actorId: doc.actorId ? String(doc.actorId) : null,
+          documentId: doc.documentId ? String(doc.documentId) : null,
+          recipientId: doc.recipientId ? String(doc.recipientId) : null,
+          timestamp: doc.timestamp,
+          metadata: structuredClone(doc.metadata || {}),
+          prevHash: doc.prevHash,
+          entryHash: doc.entryHash,
+          hmac: doc.hmac,
+        };
+
+        this.events.push(stored);
+        this.head = {
+          _id: GLOBAL_CHAIN_ID,
+          lastSeq: stored.seq,
+          lastHash: stored.entryHash,
+          updatedAt: stored.timestamp,
+        };
+
+        return { ...stored, metadata: structuredClone(stored.metadata) };
+      }
+
+      throw new Error('Audit append retry limit exceeded');
+    };
+
+    const next = this._mutex.then(run, run);
+    this._mutex = next.catch(() => {});
+    return next;
+  }
+
+  async findByDocumentId({ documentId, limit = 25, afterSeq = 0 }) {
+    const allForDoc = this.events
+      .filter((e) => e.documentId === String(documentId))
+      .sort((a, b) => a.seq - b.seq);
+
+    const filtered = afterSeq > 0 ? allForDoc.filter((e) => e.seq > afterSeq) : allForDoc;
+    const hasMore = filtered.length > limit;
+    const sliced = hasMore ? filtered.slice(0, limit) : filtered;
+    const events = sliced.map((e) => ({ ...e, metadata: structuredClone(e.metadata) }));
+    const nextCursor = hasMore && events.length > 0 ? events[events.length - 1].seq : null;
+
+    return {
+      events,
+      totalCount: allForDoc.length,
+      hasMore,
+      nextCursor,
+    };
+  }
+
+  async countByDocumentId(documentId) {
+    return this.events.filter((e) => e.documentId === String(documentId)).length;
+  }
+
+  async getChainForVerification() {
+    return {
+      head: this.head ? { ...this.head } : null,
+      events: this.events
+        .slice()
+        .sort((a, b) => a.seq - b.seq)
+        .map((e) => ({ ...e, metadata: structuredClone(e.metadata) })),
+    };
+  }
+}
+
 module.exports = {
   TestSessionStore,
   InMemoryUserRepository,
   InMemoryDocumentRepository,
   InMemoryShareRepository,
+  InMemoryAuditRepository,
   FakeSupabaseClient,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 };

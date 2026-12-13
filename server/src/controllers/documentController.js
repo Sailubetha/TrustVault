@@ -17,6 +17,7 @@ const createDocumentController = (options = {}) => {
       shareRepo: options.shareRepo,
       storageService: options.storageService,
       previewService: options.previewService,
+      auditService: options.auditService,
     });
 
   const shareService =
@@ -25,6 +26,7 @@ const createDocumentController = (options = {}) => {
       documentRepo: options.documentRepo,
       shareRepo: options.shareRepo,
       userRepo: options.userRepo,
+      auditService: options.auditService,
     });
 
   const upload = async (req, res, next) => {

@@ -8,7 +8,9 @@ const {
 const {
   TestSessionStore,
   InMemoryUserRepository,
+  InMemoryAuditRepository,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 } = require('./helpers/inMemoryStores');
 
 describe('verify-mongo-sessions ephemeral server lifecycle', () => {
@@ -17,8 +19,10 @@ describe('verify-mongo-sessions ephemeral server lifecycle', () => {
       clientUrl: 'http://localhost:5173',
       isProduction: false,
       sessionSecret: TEST_SESSION_SECRET,
+      auditHmacSecret: TEST_AUDIT_HMAC_SECRET,
       sessionStore: new TestSessionStore(),
       userRepo: new InMemoryUserRepository(),
+      auditRepo: new InMemoryAuditRepository(),
     });
 
     const { server, port } = await startEphemeralServer(app, '127.0.0.1');

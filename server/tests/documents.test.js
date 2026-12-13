@@ -10,8 +10,10 @@ const {
   InMemoryUserRepository,
   InMemoryDocumentRepository,
   InMemoryShareRepository,
+  InMemoryAuditRepository,
   FakeSupabaseClient,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 } = require('./helpers/inMemoryStores');
 
 const VALID_PDF = Buffer.from(
@@ -37,6 +39,7 @@ const buildDocTestContext = (overrides = {}) => {
   const userRepo = new InMemoryUserRepository();
   const documentRepo = new InMemoryDocumentRepository();
   const shareRepo = new InMemoryShareRepository();
+  const auditRepo = new InMemoryAuditRepository();
   const fakeSupabase = new FakeSupabaseClient();
   const storageService = createStorageService({
     bucketName: 'trustvault-documents',
@@ -47,11 +50,13 @@ const buildDocTestContext = (overrides = {}) => {
     clientUrl: 'http://localhost:5173',
     isProduction: false,
     sessionSecret: TEST_SESSION_SECRET,
+    auditHmacSecret: TEST_AUDIT_HMAC_SECRET,
     cookieSameSite: 'lax',
     sessionStore,
     userRepo,
     documentRepo,
     shareRepo,
+    auditRepo,
     storageService,
     bcryptCost: 4,
     maxFileSizeBytes: overrides.maxFileSizeBytes,

@@ -24,11 +24,22 @@ const createDocumentService = (options = {}) => {
     shareRepo = shareRepository,
     storageService = createStorageService(),
     previewService = createPreviewService(),
+    auditService,
   } = options;
+
+  const recordAudit = async (event) => {
+    if (!auditService) return null;
+    return auditService.recordEvent(event);
+  };
+
+  const recordDenial = async (event) => {
+    if (!auditService) return;
+    await auditService.recordDenialBestEffort(event);
+  };
 
   /**
    * Resolves live authorization from the database on every request.
-   * Returns { document, storagePath?, access } or throws 404/403.
+   * Records denied access attempts without disclosing document existence.
    */
   const resolveDocumentAccess = async ({
     id,
@@ -44,6 +55,12 @@ const createDocumentService = (options = {}) => {
 
     const document = record?.document || null;
     if (!document) {
+      await recordDenial({
+        action: 'document.access_denied',
+        actorId: userId,
+        documentId: id,
+        metadata: { operation: requiredAction, reason: 'not_found' },
+      });
       throw serviceError('Document not found', 404);
     }
 
@@ -63,12 +80,28 @@ const createDocumentService = (options = {}) => {
 
     const share = await shareRepo.findByDocumentAndRecipient(id, userId);
     if (!share) {
+      await recordDenial({
+        action: 'document.access_denied',
+        actorId: userId,
+        documentId: id,
+        metadata: { operation: requiredAction, reason: 'unauthorized' },
+      });
       // Uniform 404 prevents unauthorized users from probing whether a document ID exists
       throw serviceError('Document not found', 404);
     }
 
     const canDownload = share.permission === 'download';
     if (requiredAction === 'download' && !canDownload) {
+      await recordDenial({
+        action: 'document.access_denied',
+        actorId: userId,
+        documentId: id,
+        metadata: {
+          operation: 'download',
+          permission: share.permission,
+          reason: 'view_only_cannot_download',
+        },
+      });
       throw serviceError('Download permission is required for this document.', 403);
     }
 
@@ -93,8 +126,9 @@ const createDocumentService = (options = {}) => {
       mimeType: validated.mimeType,
     });
 
+    let document = null;
     try {
-      const document = await documentRepo.create({
+      document = await documentRepo.create({
         ownerId,
         originalName: validated.originalName,
         storagePath,
@@ -103,15 +137,26 @@ const createDocumentService = (options = {}) => {
         sha256: validated.sha256,
       });
 
+      await recordAudit({
+        action: 'document.uploaded',
+        actorId: ownerId,
+        documentId: document.id,
+        metadata: {
+          originalName: document.originalName,
+          mimeType: document.mimeType,
+          size: document.size,
+          sha256: document.sha256,
+        },
+      });
+
       return document;
-    } catch (dbError) {
-      // Compensating cleanup so failed metadata creation does not orphan private blobs
-      try {
-        await storageService.deleteObject(storagePath);
-      } catch {
-        // Preserve original failure without leaking internal storage details
+    } catch (error) {
+      // Fail-closed rollback: clean up metadata (if created) and private storage blob
+      if (document?.id) {
+        await documentRepo.deleteOwnedById(document.id, ownerId).catch(() => {});
       }
-      throw dbError;
+      await storageService.deleteObject(storagePath).catch(() => {});
+      throw error;
     }
   };
 
@@ -121,7 +166,7 @@ const createDocumentService = (options = {}) => {
     const { document, access } = await resolveDocumentAccess({
       id,
       userId,
-      requiredAction: 'view',
+      requiredAction: 'metadata',
       includeStoragePath: false,
     });
 
@@ -140,7 +185,7 @@ const createDocumentService = (options = {}) => {
   };
 
   const downloadDocument = async ({ id, userId }) => {
-    const { document, storagePath } = await resolveDocumentAccess({
+    const { document, storagePath, access } = await resolveDocumentAccess({
       id,
       userId,
       requiredAction: 'download',
@@ -148,6 +193,19 @@ const createDocumentService = (options = {}) => {
     });
 
     const buffer = await fetchVerifiedContent({ document, storagePath });
+
+    await recordAudit({
+      action: 'document.downloaded',
+      actorId: userId,
+      documentId: document.id,
+      metadata: {
+        role: access.role,
+        permission: access.permission,
+        mimeType: document.mimeType,
+        size: document.size,
+      },
+    });
+
     return { document, buffer };
   };
 
@@ -155,16 +213,34 @@ const createDocumentService = (options = {}) => {
     const { document, storagePath, access } = await resolveDocumentAccess({
       id,
       userId,
-      requiredAction: 'view',
+      requiredAction: 'preview',
       includeStoragePath: true,
     });
 
     const buffer = await fetchVerifiedContent({ document, storagePath });
-    return previewService.buildPreviewDescriptor({ document, buffer, access });
+    const previewData = await previewService.buildPreviewDescriptor({
+      document,
+      buffer,
+      access,
+    });
+
+    await recordAudit({
+      action: 'document.previewed',
+      actorId: userId,
+      documentId: document.id,
+      metadata: {
+        role: access.role,
+        permission: access.permission,
+        mode: previewData.mode,
+        pageCount: previewData.pageCount,
+      },
+    });
+
+    return previewData;
   };
 
   const getPreviewPage = async ({ id, userId, pageNumber }) => {
-    const { document, storagePath } = await resolveDocumentAccess({
+    const { document, storagePath, access } = await resolveDocumentAccess({
       id,
       userId,
       requiredAction: 'view',
@@ -176,7 +252,24 @@ const createDocumentService = (options = {}) => {
     }
 
     const buffer = await fetchVerifiedContent({ document, storagePath });
-    return previewService.renderPreviewPage({ document, buffer, pageNumber });
+    const rendered = await previewService.renderPreviewPage({
+      document,
+      buffer,
+      pageNumber,
+    });
+
+    await recordAudit({
+      action: 'document.viewed',
+      actorId: userId,
+      documentId: document.id,
+      metadata: {
+        role: access.role,
+        permission: access.permission,
+        pageNumber,
+      },
+    });
+
+    return rendered;
   };
 
   const deleteOwnedDocument = async ({ id, ownerId }) => {
@@ -184,11 +277,30 @@ const createDocumentService = (options = {}) => {
 
     const record = await documentRepo.findOwnedByIdWithStoragePath(id, ownerId);
     if (!record) {
+      await recordDenial({
+        action: 'document.access_denied',
+        actorId: ownerId,
+        documentId: id,
+        metadata: { operation: 'delete', reason: 'not_owner_or_not_found' },
+      });
       throw serviceError('Document not found', 404);
     }
 
     // Delete storage object first so a storage outage leaves metadata intact for retry.
     await storageService.deleteObject(record.storagePath);
+
+    // Record audit before finalizing metadata deletion so failed audit blocks completion.
+    await recordAudit({
+      action: 'document.deleted',
+      actorId: ownerId,
+      documentId: record.document.id,
+      metadata: {
+        originalName: record.document.originalName,
+        mimeType: record.document.mimeType,
+        size: record.document.size,
+        sha256: record.document.sha256,
+      },
+    });
 
     let deleted;
     try {

@@ -13,6 +13,7 @@ const startServer = async () => {
       requireClientUrl: true,
       requireSessionSecret: true,
       requireSupabase: true,
+      requireAuditHmacSecret: true,
     });
   } catch (error) {
     console.error(error.message);
@@ -46,6 +47,7 @@ const startServer = async () => {
     isProduction: config.isProduction,
     sessionSecret: config.sessionSecret,
     cookieSameSite: config.cookieSameSite,
+    auditHmacSecret: config.auditHmacSecret,
     storageService,
   });
 

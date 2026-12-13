@@ -103,6 +103,58 @@ describe('Environment, Session, and DB configuration', () => {
     );
   });
 
+  it('validateEnv requires strong AUDIT_HMAC_SECRET distinct from SESSION_SECRET without leaking it', () => {
+    const auditSecret = 'a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889900aabbccddeeff';
+
+    const valid = validateEnv(
+      {
+        NODE_ENV: 'production',
+        CLIENT_URL: 'https://trustvault.example.com',
+        MONGODB_URI: 'mongodb+srv://user:pass@cluster.example.mongodb.net/trustvault',
+        SESSION_SECRET: VALID_TEST_SECRET,
+        AUDIT_HMAC_SECRET: auditSecret,
+      },
+      { requireAuditHmacSecret: true }
+    );
+    assert.equal(valid.auditHmacSecret, auditSecret);
+
+    assert.throws(
+      () =>
+        validateEnv(
+          {
+            NODE_ENV: 'production',
+            CLIENT_URL: 'https://trustvault.example.com',
+            MONGODB_URI: 'mongodb+srv://user:pass@cluster.example.mongodb.net/trustvault',
+            SESSION_SECRET: VALID_TEST_SECRET,
+            AUDIT_HMAC_SECRET: VALID_TEST_SECRET,
+          },
+          { requireAuditHmacSecret: true }
+        ),
+      (err) => {
+        assert.match(err.message, /separate from SESSION_SECRET/);
+        assert.equal(err.message.includes(VALID_TEST_SECRET), false);
+        return true;
+      }
+    );
+
+    assert.throws(
+      () =>
+        validateEnv(
+          {
+            NODE_ENV: 'production',
+            CLIENT_URL: 'https://trustvault.example.com',
+            MONGODB_URI: 'mongodb+srv://user:pass@cluster.example.mongodb.net/trustvault',
+            SESSION_SECRET: VALID_TEST_SECRET,
+          },
+          { requireAuditHmacSecret: true }
+        ),
+      (err) => {
+        assert.match(err.message, /AUDIT_HMAC_SECRET is required/);
+        return true;
+      }
+    );
+  });
+
   it('validateEnv rejects invalid values and weak SESSION_SECRET without leaking secrets', () => {
     const secretLikeBadUri = 'http://user:SuperSecretPass123!@cluster.example.com/db';
     const weakSecret = 'short-weak-secret-123';

@@ -5,7 +5,9 @@ const { createApp } = require('../src/app');
 const {
   TestSessionStore,
   InMemoryUserRepository,
+  InMemoryAuditRepository,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 } = require('./helpers/inMemoryStores');
 
 describe('Express app baseline (Phase 0 & Phase 1)', () => {
@@ -13,8 +15,10 @@ describe('Express app baseline (Phase 0 & Phase 1)', () => {
     clientUrl: 'http://localhost:5173',
     isProduction: false,
     sessionSecret: TEST_SESSION_SECRET,
+    auditHmacSecret: TEST_AUDIT_HMAC_SECRET,
     sessionStore: new TestSessionStore(),
     userRepo: new InMemoryUserRepository(),
+    auditRepo: new InMemoryAuditRepository(),
   });
 
   it('GET /api/health returns 200 and security headers', async () => {

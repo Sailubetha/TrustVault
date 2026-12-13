@@ -7,20 +7,25 @@ const { SESSION_COOKIE_NAME } = require('../src/config/session');
 const {
   TestSessionStore,
   InMemoryUserRepository,
+  InMemoryAuditRepository,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 } = require('./helpers/inMemoryStores');
 
 const buildTestContext = (overrides = {}) => {
   const sessionStore = new TestSessionStore();
   const userRepo = new InMemoryUserRepository();
+  const auditRepo = new InMemoryAuditRepository();
 
   const app = createApp({
     clientUrl: 'http://localhost:5173',
     isProduction: false,
     sessionSecret: TEST_SESSION_SECRET,
+    auditHmacSecret: TEST_AUDIT_HMAC_SECRET,
     cookieSameSite: 'lax',
     sessionStore,
     userRepo,
+    auditRepo,
     bcryptCost: 4, // Fast bcrypt cost for isolated tests; production defaults to 12.
     rateLimitConfig: {
       windowMs: 60_000,

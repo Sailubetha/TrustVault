@@ -52,6 +52,18 @@ const shareRepository = {
     return toPublicShare(share);
   },
 
+  async findByIdAndOwner({ shareId, documentId, ownerId }) {
+    if (
+      !mongoose.isValidObjectId(shareId) ||
+      !mongoose.isValidObjectId(documentId) ||
+      !mongoose.isValidObjectId(ownerId)
+    ) {
+      return null;
+    }
+    const share = await Share.findOne({ _id: shareId, documentId, ownerId });
+    return toPublicShare(share);
+  },
+
   async findAllByDocumentAndOwner(documentId, ownerId) {
     if (!mongoose.isValidObjectId(documentId) || !mongoose.isValidObjectId(ownerId)) {
       return [];
@@ -80,7 +92,7 @@ const shareRepository = {
     const updated = await Share.findOneAndUpdate(
       { _id: shareId, documentId, ownerId },
       { permission },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return toPublicShare(updated);
   },

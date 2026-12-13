@@ -60,29 +60,47 @@ const tokensMatch = (expected, provided) => {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 };
 
-const createRequireCsrf = () => (req, res, next) => {
-  if (SAFE_METHODS.has(req.method)) {
+const createRequireCsrf = (options = {}) => {
+  const { auditService } = options;
+
+  return async (req, res, next) => {
+    if (SAFE_METHODS.has(req.method)) {
+      return next();
+    }
+
+    if (!isSessionTokenValid(req.session)) {
+      if (auditService) {
+        await auditService.recordDenialBestEffort({
+          action: 'access.denied',
+          actorId: req.session?.userId || null,
+          metadata: { reason: 'missing_or_expired_csrf', method: req.method, path: req.originalUrl },
+        });
+      }
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid or missing CSRF token',
+      });
+    }
+
+    const expectedToken = req.session.csrfToken;
+    const providedToken = req.get('x-csrf-token');
+
+    if (!tokensMatch(expectedToken, providedToken)) {
+      if (auditService) {
+        await auditService.recordDenialBestEffort({
+          action: 'access.denied',
+          actorId: req.session?.userId || null,
+          metadata: { reason: 'invalid_csrf_token', method: req.method, path: req.originalUrl },
+        });
+      }
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid or missing CSRF token',
+      });
+    }
+
     return next();
-  }
-
-  if (!isSessionTokenValid(req.session)) {
-    return res.status(403).json({
-      success: false,
-      message: 'Invalid or missing CSRF token',
-    });
-  }
-
-  const expectedToken = req.session.csrfToken;
-  const providedToken = req.get('x-csrf-token');
-
-  if (!tokensMatch(expectedToken, providedToken)) {
-    return res.status(403).json({
-      success: false,
-      message: 'Invalid or missing CSRF token',
-    });
-  }
-
-  return next();
+  };
 };
 
 const requireCsrf = createRequireCsrf();

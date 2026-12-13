@@ -9,8 +9,10 @@ const {
   InMemoryUserRepository,
   InMemoryDocumentRepository,
   InMemoryShareRepository,
+  InMemoryAuditRepository,
   FakeSupabaseClient,
   TEST_SESSION_SECRET,
+  TEST_AUDIT_HMAC_SECRET,
 } = require('./helpers/inMemoryStores');
 
 // Real two-page PDF fixture so pdfjs-dist + @napi-rs/canvas render authentic PNG pages
@@ -38,6 +40,7 @@ const buildSharingContext = () => {
   const userRepo = new InMemoryUserRepository();
   const documentRepo = new InMemoryDocumentRepository();
   const shareRepo = new InMemoryShareRepository();
+  const auditRepo = new InMemoryAuditRepository();
   const fakeSupabase = new FakeSupabaseClient();
   const storageService = createStorageService({
     bucketName: 'trustvault-documents',
@@ -48,11 +51,13 @@ const buildSharingContext = () => {
     clientUrl: 'http://localhost:5173',
     isProduction: false,
     sessionSecret: TEST_SESSION_SECRET,
+    auditHmacSecret: TEST_AUDIT_HMAC_SECRET,
     cookieSameSite: 'lax',
     sessionStore,
     userRepo,
     documentRepo,
     shareRepo,
+    auditRepo,
     storageService,
     bcryptCost: 4,
     rateLimitConfig: {

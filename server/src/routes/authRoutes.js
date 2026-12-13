@@ -1,7 +1,7 @@
 const express = require('express');
 const { createAuthController } = require('../controllers/authController');
 const { createRequireAuth } = require('../middleware/auth');
-const { requireCsrf } = require('../middleware/csrf');
+const { createRequireCsrf } = require('../middleware/csrf');
 const {
   DEFAULT_WINDOW_MS,
   DEFAULT_LOGIN_LIMIT,
@@ -13,6 +13,7 @@ const {
 const createAuthRouter = (options = {}) => {
   const {
     userRepo,
+    auditService,
     bcryptCost,
     isProduction = false,
     cookieSameSite = 'lax',
@@ -23,12 +24,14 @@ const createAuthRouter = (options = {}) => {
   const router = express.Router();
   const controller = createAuthController({
     userRepo,
+    auditService,
     bcryptCost,
     isProduction,
     cookieSameSite,
     csrfTtlMs,
   });
-  const requireAuth = createRequireAuth(userRepo);
+  const requireAuth = createRequireAuth(userRepo, { auditService });
+  const requireCsrf = createRequireCsrf({ auditService });
 
   const windowMs = rateLimitConfig.windowMs || DEFAULT_WINDOW_MS;
   const csrfLimiter = createAuthRateLimiter({

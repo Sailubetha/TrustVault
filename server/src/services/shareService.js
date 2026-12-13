@@ -39,7 +39,18 @@ const createShareService = (options = {}) => {
     documentRepo = documentRepository,
     shareRepo = shareRepository,
     userRepo = userRepository,
+    auditService,
   } = options;
+
+  const recordAudit = async (event) => {
+    if (!auditService) return null;
+    return auditService.recordEvent(event);
+  };
+
+  const recordDenial = async (event) => {
+    if (!auditService) return;
+    await auditService.recordDenialBestEffort(event);
+  };
 
   const formatShareWithRecipient = async (share) => {
     const recipient = await userRepo.findById(share.recipientId);
@@ -63,6 +74,12 @@ const createShareService = (options = {}) => {
     // Owner verification comes first; non-owners get 404 to prevent IDOR enumeration
     const document = await documentRepo.findOwnedById(documentId, ownerId);
     if (!document) {
+      await recordDenial({
+        action: 'share.access_denied',
+        actorId: ownerId,
+        documentId,
+        metadata: { operation: 'share.create', reason: 'not_owner_or_not_found' },
+      });
       throw shareError('Document not found', 404);
     }
 
@@ -82,6 +99,25 @@ const createShareService = (options = {}) => {
       permission: validatedPermission,
     });
 
+    try {
+      await recordAudit({
+        action: 'share.created',
+        actorId: ownerId,
+        documentId,
+        recipientId: recipient.id,
+        metadata: {
+          shareId: share.id,
+          permission: validatedPermission,
+        },
+      });
+    } catch (auditErr) {
+      // Fail-closed rollback if audit persistence fails
+      await shareRepo
+        .deleteByOwner({ shareId: share.id, documentId, ownerId })
+        .catch(() => {});
+      throw auditErr;
+    }
+
     return formatShareWithRecipient(share);
   };
 
@@ -90,6 +126,12 @@ const createShareService = (options = {}) => {
 
     const document = await documentRepo.findOwnedById(documentId, ownerId);
     if (!document) {
+      await recordDenial({
+        action: 'share.access_denied',
+        actorId: ownerId,
+        documentId,
+        metadata: { operation: 'share.list', reason: 'not_owner_or_not_found' },
+      });
       throw shareError('Document not found', 404);
     }
 
@@ -104,7 +146,18 @@ const createShareService = (options = {}) => {
 
     const document = await documentRepo.findOwnedById(documentId, ownerId);
     if (!document) {
+      await recordDenial({
+        action: 'share.access_denied',
+        actorId: ownerId,
+        documentId,
+        metadata: { operation: 'share.update', reason: 'not_owner_or_not_found' },
+      });
       throw shareError('Document not found', 404);
+    }
+
+    const existing = await shareRepo.findByIdAndOwner({ shareId, documentId, ownerId });
+    if (!existing) {
+      throw shareError('Share not found', 404);
     }
 
     const updated = await shareRepo.updatePermissionByOwner({
@@ -118,6 +171,30 @@ const createShareService = (options = {}) => {
       throw shareError('Share not found', 404);
     }
 
+    try {
+      await recordAudit({
+        action: 'share.permission_updated',
+        actorId: ownerId,
+        documentId,
+        recipientId: updated.recipientId,
+        metadata: {
+          shareId: updated.id,
+          previousPermission: existing.permission,
+          newPermission: validatedPermission,
+        },
+      });
+    } catch (auditErr) {
+      await shareRepo
+        .updatePermissionByOwner({
+          shareId,
+          documentId,
+          ownerId,
+          permission: existing.permission,
+        })
+        .catch(() => {});
+      throw auditErr;
+    }
+
     return formatShareWithRecipient(updated);
   };
 
@@ -127,6 +204,12 @@ const createShareService = (options = {}) => {
 
     const document = await documentRepo.findOwnedById(documentId, ownerId);
     if (!document) {
+      await recordDenial({
+        action: 'share.access_denied',
+        actorId: ownerId,
+        documentId,
+        metadata: { operation: 'share.revoke', reason: 'not_owner_or_not_found' },
+      });
       throw shareError('Document not found', 404);
     }
 
@@ -138,6 +221,30 @@ const createShareService = (options = {}) => {
 
     if (!deleted) {
       throw shareError('Share not found', 404);
+    }
+
+    try {
+      await recordAudit({
+        action: 'share.revoked',
+        actorId: ownerId,
+        documentId,
+        recipientId: deleted.recipientId,
+        metadata: {
+          shareId: deleted.id,
+          previousPermission: deleted.permission,
+        },
+      });
+    } catch (auditErr) {
+      // Fail-closed rollback if audit persistence fails
+      await shareRepo
+        .create({
+          documentId: deleted.documentId,
+          ownerId: deleted.ownerId,
+          recipientId: deleted.recipientId,
+          permission: deleted.permission,
+        })
+        .catch(() => {});
+      throw auditErr;
     }
 
     return deleted;

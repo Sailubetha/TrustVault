@@ -2,8 +2,10 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const { createSessionMiddleware } = require('./config/session');
+const { createAuditService } = require('./services/auditService');
 const { createAuthRouter } = require('./routes/authRoutes');
 const { createDocumentRouter } = require('./routes/documentRoutes');
+const { createAuditRouter } = require('./routes/auditRoutes');
 
 /**
  * Creates and configures the Express application without binding a port
@@ -22,6 +24,9 @@ const createApp = (config = {}) => {
     userRepo,
     documentRepo,
     shareRepo,
+    auditRepo,
+    auditHmacSecret,
+    auditService,
     storageService,
     previewService,
     documentService,
@@ -79,6 +84,14 @@ const createApp = (config = {}) => {
   app.locals.sessionStore = resolvedStore;
   app.use(sessionMiddleware);
 
+  const resolvedAuditService =
+    auditService ||
+    createAuditService({
+      auditRepo,
+      documentRepo,
+      hmacSecret: auditHmacSecret || process.env.AUDIT_HMAC_SECRET,
+    });
+
   app.get('/api/health', (req, res) => {
     res.status(200).json({
       success: true,
@@ -90,6 +103,7 @@ const createApp = (config = {}) => {
     '/api/auth',
     createAuthRouter({
       userRepo,
+      auditService: resolvedAuditService,
       bcryptCost,
       isProduction,
       cookieSameSite,
@@ -108,7 +122,19 @@ const createApp = (config = {}) => {
       previewService,
       documentService,
       shareService,
+      auditService: resolvedAuditService,
       maxFileSizeBytes,
+    })
+  );
+
+  app.use(
+    '/api/audit',
+    createAuditRouter({
+      userRepo,
+      auditRepo,
+      documentRepo,
+      auditHmacSecret,
+      auditService: resolvedAuditService,
     })
   );
 

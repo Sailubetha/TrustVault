@@ -161,6 +161,17 @@ repository owner and the push succeeded.
 
 **Related commit:** Pending.
 
+## Entry 13 - 13 December 2026
+**Area:** Phase 4 — Tamper-evident audit logging, hash-chain verification, and owner audit history API
+
+**Prompt summary:** Implement Phase 4 of TrustVault: cryptographic SHA-256 + HMAC-SHA-256 audit hash chaining using a dedicated `AUDIT_HMAC_SECRET`, concurrency-safe atomic appends with `AuditChainHead`, fail-closed server-side audit integration across auth/document/sharing/denial flows, owner-only `/api/audit` history and verification endpoints, comprehensive tests, and `PROMPTS.md` / `THREATS.md` updates.
+
+**Outcome:** Added `AUDIT_HMAC_SECRET` validation in `server/src/config/env.js` (distinct from `SESSION_SECRET`) and placeholder in `server/.env.example`; created `AuditEvent.js` (append-only Mongoose pre-hooks), `AuditChainHead.js` (`GENESIS_HASH`), `auditCrypto.js` (canonical deterministic serialization, sensitive metadata scrubbing, SHA-256 + HMAC-SHA-256), `auditRepository.js` (in-process mutex + MongoDB transactions with retry on `TransientTransactionError`/`WriteConflict`/`11000`), `auditService.js` (chain append, full integrity verification detecting altered payloads, invalid HMACs, sequence gaps, altered `prevHash`, duplicate `seq`, and mismatched chain heads, plus paginated owner history), `auditController.js`, and `auditRoutes.js` (`GET /api/audit/documents/:id` and `GET /api/audit/documents/:id/verify`). Integrated fail-closed audit recording and rollback into `authController.js`, `auth.js`, `csrf.js`, `documentService.js`, and `shareService.js`. Added `auditModel.test.js` and `audit.test.js` covering chain creation, concurrency, all tamper scenarios, secret scrubbing, pagination, access denials, and fail-closed rollback behavior (offline/isolated test stores; live MongoDB Atlas transaction execution remains pending local verification).
+
+**AI mistakes/corrections:** A test edit in `server/tests/config.test.js` misplaced the Supabase `assert.throws` block outside its `it(...)` callback, causing a syntax error caught on test execution and corrected immediately.
+
+**Related commit:** Pending.
+
 ---
 
 ## Future entries

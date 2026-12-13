@@ -1,7 +1,7 @@
 const express = require('express');
 const { createDocumentController } = require('../controllers/documentController');
 const { createRequireAuth } = require('../middleware/auth');
-const { requireCsrf } = require('../middleware/csrf');
+const { createRequireCsrf } = require('../middleware/csrf');
 const { createUploadMiddleware } = require('../middleware/upload');
 
 const createDocumentRouter = (options = {}) => {
@@ -13,11 +13,13 @@ const createDocumentRouter = (options = {}) => {
     previewService,
     documentService,
     shareService,
+    auditService,
     maxFileSizeBytes,
   } = options;
 
   const router = express.Router();
-  const requireAuth = createRequireAuth(userRepo);
+  const requireAuth = createRequireAuth(userRepo, { auditService });
+  const requireCsrf = createRequireCsrf({ auditService });
   const uploadSingleFile = createUploadMiddleware({ maxFileSizeBytes });
   const controller = createDocumentController({
     userRepo,
@@ -27,6 +29,7 @@ const createDocumentRouter = (options = {}) => {
     previewService,
     documentService,
     shareService,
+    auditService,
   });
 
   router.use(requireAuth);
