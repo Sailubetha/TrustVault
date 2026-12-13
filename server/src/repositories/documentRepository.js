@@ -55,6 +55,38 @@ const documentRepository = {
     return docs.map(toPublicDocument);
   },
 
+  async findById(id) {
+    if (!mongoose.isValidObjectId(id)) {
+      return null;
+    }
+    const doc = await Document.findById(id);
+    return toPublicDocument(doc);
+  },
+
+  async findByIds(ids) {
+    const validIds = Array.isArray(ids)
+      ? ids.filter((id) => mongoose.isValidObjectId(id))
+      : [];
+    if (validIds.length === 0) {
+      return [];
+    }
+    const docs = await Document.find({ _id: { $in: validIds } }).sort({ createdAt: -1 });
+    return docs.map(toPublicDocument);
+  },
+
+  async findByIdWithStoragePath(id) {
+    if (!mongoose.isValidObjectId(id)) {
+      return null;
+    }
+    const doc = await Document.findById(id).select('+storagePath');
+    if (!doc) return null;
+
+    return {
+      document: toPublicDocument(doc),
+      storagePath: doc.storagePath,
+    };
+  },
+
   async findOwnedById(id, ownerId) {
     if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(ownerId)) {
       return null;

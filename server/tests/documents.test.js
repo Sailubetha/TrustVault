@@ -9,6 +9,7 @@ const {
   TestSessionStore,
   InMemoryUserRepository,
   InMemoryDocumentRepository,
+  InMemoryShareRepository,
   FakeSupabaseClient,
   TEST_SESSION_SECRET,
 } = require('./helpers/inMemoryStores');
@@ -35,6 +36,7 @@ const buildDocTestContext = (overrides = {}) => {
   const sessionStore = new TestSessionStore();
   const userRepo = new InMemoryUserRepository();
   const documentRepo = new InMemoryDocumentRepository();
+  const shareRepo = new InMemoryShareRepository();
   const fakeSupabase = new FakeSupabaseClient();
   const storageService = createStorageService({
     bucketName: 'trustvault-documents',
@@ -49,6 +51,7 @@ const buildDocTestContext = (overrides = {}) => {
     sessionStore,
     userRepo,
     documentRepo,
+    shareRepo,
     storageService,
     bcryptCost: 4,
     maxFileSizeBytes: overrides.maxFileSizeBytes,

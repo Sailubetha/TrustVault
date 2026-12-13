@@ -21,8 +21,11 @@ const createApp = (config = {}) => {
     dbName,
     userRepo,
     documentRepo,
+    shareRepo,
     storageService,
+    previewService,
     documentService,
+    shareService,
     maxFileSizeBytes,
     bcryptCost,
     csrfTtlMs,
@@ -100,8 +103,11 @@ const createApp = (config = {}) => {
     createDocumentRouter({
       userRepo,
       documentRepo,
+      shareRepo,
       storageService,
+      previewService,
       documentService,
+      shareService,
       maxFileSizeBytes,
     })
   );

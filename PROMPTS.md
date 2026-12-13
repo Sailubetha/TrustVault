@@ -150,6 +150,17 @@ repository owner and the push succeeded.
 
 **Related commit:** Pending.
 
+## Entry 12 - 13 December 2026
+**Area:** Phase 3 — Secure document sharing, permission enforcement, protected previews, and immediate revocation
+
+**Prompt summary:** Implement Phase 3 of TrustVault: owner-controlled sharing by email (`view` and `download`), permission updates, immediate revocation, recipient shared-document listing, protected view-only previews without exposing original PDFs or Supabase URLs, automated tests (`node:test` + Supertest + in-memory stores), and documentation updates.
+
+**Outcome:** Installed `pdfjs-dist` (`^6.5.438`) and `@napi-rs/canvas` (`^1.2.1`) for server-side PDF-to-PNG page rasterization; created `Share` model (unique `(documentId, recipientId)` index, `['view', 'download']` enum), `shareRepository.js`, `shareService.js`, and `previewService.js`; added `findByEmail` on `userRepository.js` and shared lookup methods on `documentRepository.js`; updated `documentService.js`, `documentController.js`, and `documentRoutes.js` with `GET /api/documents/shared-with-me`, `GET/POST /api/documents/:id/shares`, `PATCH/DELETE /api/documents/:id/shares/:shareId`, `GET /api/documents/:id/preview`, and `GET /api/documents/:id/preview/pages/:pageNumber`, rechecking live database authorization on every metadata, preview, page-image, download, and share-management request. Updated `shareModel.test.js` and `sharing.test.js` covering auth/CSRF gates, non-owner denial, invalid/missing/self/duplicate shares, view-vs-download enforcement, server-rendered PDF PNG pages, permission updates, immediate revocation, IDOR non-disclosure, and storage download failures.
+
+**AI mistakes/corrections:** Smoke-testing `pdfjs-dist@6.5.438` revealed `doc.destroy is not a function` (fixed via `loadingTask.destroy()`), and initial Phase 3 integration runs hit `this.canvasFactory.getNoAlphaContext is not a function` in `pdfjs-dist` v6 and a disconnected `Share` query in `documents.test.js`. Added `getNoAlphaContext` and `_createCanvas` to `NodeCanvasFactory` and injected `InMemoryShareRepository` in `documents.test.js`.
+
+**Related commit:** Pending.
+
 ---
 
 ## Future entries

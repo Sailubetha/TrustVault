@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const session = require('express-session');
 const { User } = require('../../src/models/User');
 const { Document } = require('../../src/models/Document');
+const { Share } = require('../../src/models/Share');
 
 /**
  * Isolated express-session Store for offline unit/Supertest testing.
@@ -86,6 +87,16 @@ class InMemoryUserRepository {
 
     this.records.set(stored.id, stored);
     return this.toPublic(stored);
+  }
+
+  async findByEmail(email) {
+    const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    for (const record of this.records.values()) {
+      if (record.email === normalized) {
+        return this.toPublic(record);
+      }
+    }
+    return null;
   }
 
   async findByEmailWithPasswordHash(email) {
@@ -179,6 +190,29 @@ class InMemoryDocumentRepository {
 
     this.records.set(stored.id, stored);
     return this.toPublic(stored);
+  }
+
+  async findById(id) {
+    const record = this.records.get(String(id));
+    if (!record) return null;
+    return this.toPublic(record);
+  }
+
+  async findByIds(ids) {
+    const idSet = new Set((ids || []).map((id) => String(id)));
+    return Array.from(this.records.values())
+      .filter((r) => idSet.has(r.id))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.toPublic(r));
+  }
+
+  async findByIdWithStoragePath(id) {
+    const record = this.records.get(String(id));
+    if (!record) return null;
+    return {
+      document: this.toPublic(record),
+      storagePath: record.storagePath,
+    };
   }
 
   async findAllByOwner(ownerId) {
@@ -310,10 +344,127 @@ class FakeSupabaseClient {
   }
 }
 
+/**
+ * Isolated in-memory share repository backed by Mongoose Share validation.
+ */
+class InMemoryShareRepository {
+  constructor() {
+    this.records = new Map();
+  }
+
+  async create({ documentId, ownerId, recipientId, permission }) {
+    const doc = new Share({ documentId, ownerId, recipientId, permission });
+    await doc.validate();
+
+    for (const existing of this.records.values()) {
+      if (
+        existing.documentId === String(doc.documentId) &&
+        existing.recipientId === String(doc.recipientId)
+      ) {
+        const conflict = new Error('Document is already shared with this user');
+        conflict.statusCode = 409;
+        conflict.code = 'DUPLICATE_SHARE';
+        throw conflict;
+      }
+    }
+
+    const now = new Date();
+    const stored = {
+      _id: doc._id,
+      id: String(doc._id),
+      documentId: String(doc.documentId),
+      ownerId: String(doc.ownerId),
+      recipientId: String(doc.recipientId),
+      permission: doc.permission,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.records.set(stored.id, stored);
+    return { ...stored };
+  }
+
+  async findByDocumentAndRecipient(documentId, recipientId) {
+    for (const record of this.records.values()) {
+      if (
+        record.documentId === String(documentId) &&
+        record.recipientId === String(recipientId)
+      ) {
+        return { ...record };
+      }
+    }
+    return null;
+  }
+
+  async findAllByDocumentAndOwner(documentId, ownerId) {
+    return Array.from(this.records.values())
+      .filter(
+        (r) => r.documentId === String(documentId) && r.ownerId === String(ownerId)
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => ({ ...r }));
+  }
+
+  async findAllByRecipient(recipientId) {
+    return Array.from(this.records.values())
+      .filter((r) => r.recipientId === String(recipientId))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => ({ ...r }));
+  }
+
+  async updatePermissionByOwner({ shareId, documentId, ownerId, permission }) {
+    const record = this.records.get(String(shareId));
+    if (
+      !record ||
+      record.documentId !== String(documentId) ||
+      record.ownerId !== String(ownerId)
+    ) {
+      return null;
+    }
+
+    const probe = new Share({
+      documentId: record.documentId,
+      ownerId: record.ownerId,
+      recipientId: record.recipientId,
+      permission,
+    });
+    await probe.validate();
+
+    record.permission = permission;
+    record.updatedAt = new Date();
+    return { ...record };
+  }
+
+  async deleteByOwner({ shareId, documentId, ownerId }) {
+    const record = this.records.get(String(shareId));
+    if (
+      !record ||
+      record.documentId !== String(documentId) ||
+      record.ownerId !== String(ownerId)
+    ) {
+      return null;
+    }
+    this.records.delete(String(shareId));
+    return { ...record };
+  }
+
+  async deleteAllForDocument(documentId) {
+    let count = 0;
+    for (const [id, record] of this.records.entries()) {
+      if (record.documentId === String(documentId)) {
+        this.records.delete(id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+}
+
 module.exports = {
   TestSessionStore,
   InMemoryUserRepository,
   InMemoryDocumentRepository,
+  InMemoryShareRepository,
   FakeSupabaseClient,
   TEST_SESSION_SECRET,
 };

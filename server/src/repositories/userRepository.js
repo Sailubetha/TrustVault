@@ -37,6 +37,14 @@ const userRepository = {
     }
   },
 
+  async findByEmail(email) {
+    const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!normalized) return null;
+
+    const userDoc = await User.findOne({ email: normalized });
+    return toPublicUser(userDoc);
+  },
+
   async findByEmailWithPasswordHash(email) {
     const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!normalized) return null;
