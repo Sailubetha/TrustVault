@@ -1,5 +1,6 @@
 const { loadEnv, validateEnv } = require('./config/env');
 const { connectDB, disconnectDB } = require('./config/db');
+const { createStorageService } = require('./services/storageService');
 const { createApp } = require('./app');
 
 const startServer = async () => {
@@ -11,6 +12,7 @@ const startServer = async () => {
       requireDatabase: true,
       requireClientUrl: true,
       requireSessionSecret: true,
+      requireSupabase: true,
     });
   } catch (error) {
     console.error(error.message);
@@ -24,11 +26,27 @@ const startServer = async () => {
     process.exit(1);
   }
 
+  const storageService = createStorageService({
+    supabaseUrl: config.supabaseUrl,
+    supabaseSecretKey: config.supabaseSecretKey,
+    bucketName: config.supabaseBucket,
+  });
+
+  try {
+    await storageService.verifyPrivateBucket();
+    console.log(`Supabase private storage verified (bucket: ${storageService.bucketName})`);
+  } catch (error) {
+    console.error(error.message);
+    await disconnectDB().catch(() => {});
+    process.exit(1);
+  }
+
   const app = createApp({
     clientUrl: config.clientUrl,
     isProduction: config.isProduction,
     sessionSecret: config.sessionSecret,
     cookieSameSite: config.cookieSameSite,
+    storageService,
   });
 
   const server = app.listen(config.port, () => {

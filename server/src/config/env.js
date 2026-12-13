@@ -4,6 +4,8 @@ const dotenv = require('dotenv');
 const SERVER_ENV_PATH = path.resolve(__dirname, '../../.env');
 const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
 const VALID_SAME_SITE = new Set(['lax', 'strict', 'none']);
+const DEFAULT_SUPABASE_BUCKET = 'trustvault-documents';
+const BUCKET_NAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 const WEAK_SECRET_PATTERNS = new Set([
   'secret',
   'changeme',
@@ -11,6 +13,8 @@ const WEAK_SECRET_PATTERNS = new Set([
   'session_secret',
   'replace-with-long-random-hex-secret',
   'your-session-secret',
+  'replace-with-supabase-secret-key',
+  '<replace-with-supabase-secret-key>',
 ]);
 const MIN_SESSION_SECRET_LENGTH = 32;
 
@@ -60,6 +64,7 @@ const validateEnv = (env = process.env, options = {}) => {
     requireDatabase = true,
     requireClientUrl = true,
     requireSessionSecret = true,
+    requireSupabase = false,
   } = options;
 
   const errors = [];
@@ -120,6 +125,33 @@ const validateEnv = (env = process.env, options = {}) => {
     errors.push('COOKIE_SAME_SITE=none requires NODE_ENV=production (HTTPS / Secure cookies).');
   }
 
+  const rawSupabaseUrl = typeof env.SUPABASE_URL === 'string' ? env.SUPABASE_URL.trim() : '';
+  if (requireSupabase && !rawSupabaseUrl) {
+    errors.push('SUPABASE_URL is required.');
+  } else if (rawSupabaseUrl && !isValidHttpUrl(rawSupabaseUrl)) {
+    errors.push('SUPABASE_URL must be a valid http:// or https:// URL.');
+  }
+
+  const rawSupabaseSecretKey =
+    typeof env.SUPABASE_SECRET_KEY === 'string' ? env.SUPABASE_SECRET_KEY.trim() : '';
+  if (requireSupabase && !rawSupabaseSecretKey) {
+    errors.push('SUPABASE_SECRET_KEY is required.');
+  } else if (
+    rawSupabaseSecretKey &&
+    (rawSupabaseSecretKey.length < 16 ||
+      WEAK_SECRET_PATTERNS.has(rawSupabaseSecretKey.toLowerCase()))
+  ) {
+    errors.push('SUPABASE_SECRET_KEY must be a valid non-placeholder secret key.');
+  }
+
+  const rawSupabaseBucket =
+    typeof env.SUPABASE_BUCKET === 'string' && env.SUPABASE_BUCKET.trim()
+      ? env.SUPABASE_BUCKET.trim()
+      : DEFAULT_SUPABASE_BUCKET;
+  if (!BUCKET_NAME_REGEX.test(rawSupabaseBucket)) {
+    errors.push('SUPABASE_BUCKET must be a valid lowercase bucket name.');
+  }
+
   if (errors.length > 0) {
     const err = new Error(`Environment configuration error:\n- ${errors.join('\n- ')}`);
     err.code = 'ENV_VALIDATION_ERROR';
@@ -135,12 +167,16 @@ const validateEnv = (env = process.env, options = {}) => {
     mongoUri: rawMongoUri || undefined,
     sessionSecret: rawSessionSecret || undefined,
     cookieSameSite: rawSameSite,
+    supabaseUrl: rawSupabaseUrl || undefined,
+    supabaseSecretKey: rawSupabaseSecretKey || undefined,
+    supabaseBucket: rawSupabaseBucket,
   };
 };
 
 module.exports = {
   SERVER_ENV_PATH,
   MIN_SESSION_SECRET_LENGTH,
+  DEFAULT_SUPABASE_BUCKET,
   loadEnv,
   validateEnv,
   isValidHttpUrl,

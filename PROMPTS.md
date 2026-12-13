@@ -139,6 +139,17 @@ repository owner and the push succeeded.
 
 **Related commit:** Pending.
 
+## Entry 11 - 13 December 2026
+**Area:** Phase 2 — Private document uploads, Supabase Storage integration, and owner-only authorization
+
+**Prompt summary:** Implement Phase 2 of TrustVault: private document uploads (`POST /api/documents`) backed by Supabase Storage (`trustvault-documents`) and Mongoose `Document` metadata, strict owner-only listing, metadata retrieval, backend-proxied download (`GET /api/documents/:id/download`), and deletion (`DELETE /api/documents/:id`), plus automated tests with fake Supabase/repository doubles and updated documentation.
+
+**Outcome:** Installed `@supabase/supabase-js` (`^2.120.0`) and `multer` (`^2.5.0`); updated `server/src/config/env.js` and `server/.env.example` for `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_BUCKET=trustvault-documents`; created `Document` model (`storagePath` `select: false` and stripped in `toJSON`/`toObject`), `fileValidation.js` (10 MB limit, filename sanitization, extension allowlist, magic-byte/structure verification for PDF/PNG/JPEG and strict non-binary UTF-8 verification for TXT, SHA-256 hashing), `storageService.js` (auth persistence/refresh disabled, private bucket check, `ownerId/uuid.ext` paths, `upsert: false`, no public or signed URLs), `documentRepository.js`, `documentService.js` (compensating storage cleanup on metadata failure, SHA-256 check on download, storage-first safe deletion), `upload.js`, `documentController.js`, and `documentRoutes.js` (`requireAuth`, `requireCsrf` before `multer` upload buffering, safe attachment/nosniff/no-store headers, consistent `404` for unauthorized IDs). Verified `45` passing backend tests across `8` suites using fake/in-memory stores (live Supabase connectivity was not executed in the offline sandbox), client ESLint, and client production build.
+
+**AI mistakes/corrections:** Kept `requireSupabase` optional by default in `validateEnv` (and enabled it explicitly in `server/src/server.js`) so standalone session verification (`scripts/verify-mongo-sessions.js`) and isolated unit tests continue working without requiring Supabase variables when testing non-storage components.
+
+**Related commit:** Pending.
+
 ---
 
 ## Future entries

@@ -3,6 +3,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const { createSessionMiddleware } = require('./config/session');
 const { createAuthRouter } = require('./routes/authRoutes');
+const { createDocumentRouter } = require('./routes/documentRoutes');
 
 /**
  * Creates and configures the Express application without binding a port
@@ -19,6 +20,10 @@ const createApp = (config = {}) => {
     mongoUrl,
     dbName,
     userRepo,
+    documentRepo,
+    storageService,
+    documentService,
+    maxFileSizeBytes,
     bcryptCost,
     csrfTtlMs,
     rateLimitConfig,
@@ -87,6 +92,17 @@ const createApp = (config = {}) => {
       cookieSameSite,
       csrfTtlMs,
       rateLimitConfig,
+    })
+  );
+
+  app.use(
+    '/api/documents',
+    createDocumentRouter({
+      userRepo,
+      documentRepo,
+      storageService,
+      documentService,
+      maxFileSizeBytes,
     })
   );
 

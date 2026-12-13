@@ -57,6 +57,50 @@ describe('Environment, Session, and DB configuration', () => {
     assert.equal(config.port, 5050);
     assert.equal(config.clientUrl, 'https://trustvault.example.com');
     assert.equal(config.cookieSameSite, 'none');
+    assert.equal(config.supabaseBucket, 'trustvault-documents');
+  });
+
+  it('validateEnv validates Supabase configuration without leaking SUPABASE_SECRET_KEY', () => {
+    const fakeSecretKey = 'sb_secret_super_sensitive_value_123456';
+
+    const valid = validateEnv(
+      {
+        NODE_ENV: 'development',
+        CLIENT_URL: 'http://localhost:5173',
+        MONGODB_URI: 'mongodb://localhost:27017/trustvault',
+        SESSION_SECRET: VALID_TEST_SECRET,
+        SUPABASE_URL: 'https://projref.supabase.co',
+        SUPABASE_SECRET_KEY: fakeSecretKey,
+      },
+      { requireSupabase: true }
+    );
+    assert.equal(valid.supabaseUrl, 'https://projref.supabase.co');
+    assert.equal(valid.supabaseSecretKey, fakeSecretKey);
+    assert.equal(valid.supabaseBucket, 'trustvault-documents');
+
+    assert.throws(
+      () =>
+        validateEnv(
+          {
+            NODE_ENV: 'development',
+            CLIENT_URL: 'http://localhost:5173',
+            MONGODB_URI: 'mongodb://localhost:27017/trustvault',
+            SESSION_SECRET: VALID_TEST_SECRET,
+            SUPABASE_URL: 'ftp://invalid-url',
+            SUPABASE_SECRET_KEY: 'short',
+            SUPABASE_BUCKET: 'INVALID/BUCKET',
+          },
+          { requireSupabase: true }
+        ),
+      (err) => {
+        assert.match(err.message, /SUPABASE_URL/);
+        assert.match(err.message, /SUPABASE_SECRET_KEY/);
+        assert.match(err.message, /SUPABASE_BUCKET/);
+        assert.equal(err.message.includes('short'), false);
+        assert.equal(err.message.includes('ftp://invalid-url'), false);
+        return true;
+      }
+    );
   });
 
   it('validateEnv rejects invalid values and weak SESSION_SECRET without leaking secrets', () => {

@@ -228,14 +228,14 @@ TrustVault follows these principles:
 
 The following tests will be performed during development:
 
-1. Unauthenticated users cannot access protected endpoints (`GET /api/auth/me` tested in Phase 1).
-2. Users cannot access documents owned by others without permission (planned for Phase 2–3).
+1. Unauthenticated users cannot access protected endpoints (`GET /api/auth/me` and `/api/documents*` tested through Phase 2).
+2. Users cannot access documents owned by others without permission (owner-only IDOR tests for list, metadata, download, and deletion passing in Phase 2; shared-user authorization planned for Phase 3).
 3. View-only users cannot download original documents (planned for Phase 3; PDFs will use protected page-image preview rendering).
 4. Only owners or authorized administrators can manage sharing (planned for Phase 3).
 5. Revoked users cannot access documents through old identifiers (planned for Phase 3).
 6. Audit events are recorded for relevant operations (planned for Phase 4).
 7. Audit-chain tampering is detectable (planned for Phase 4).
-8. Invalid and oversized file uploads are rejected (planned for Phase 2).
+8. Invalid and oversized file uploads are rejected (tested in Phase 2 for empty, oversized, unsupported MIME/extension, spoofed signature, malformed PDF/PNG/JPEG, and binary/invalid-UTF-8 text files).
 9. Session cookies use appropriate security attributes (`HttpOnly`, `SameSite`, `Secure` in production, session regeneration on login/registration, session invalidation on logout, and pre-auth + authenticated CSRF token validation, expiration, and rotation tested in Phase 1 / 1.1; live `MongoStore` persistence, `86400`s TTL index, and logout removal verified locally against Atlas).
 10. Application secrets are not committed to Git (verified for `server/.env` and `.env.example` placeholders).
 
@@ -245,16 +245,21 @@ This document describes the intended threat model and security controls.
 A planned mitigation must not be considered implemented until its
 corresponding code and tests have been completed.
 
-### Implemented & Verified Controls (through Phase 1.1)
+### Implemented & Verified Controls (through Phase 2)
 - **T1 (Unauthorized Account Access):**
-  - *Automated tests (26/26 passing offline via `node --test` + Supertest with isolated test stores):* Password hashing using `bcryptjs` (cost `12` in runtime, `72`-byte input limit, `passwordHash` marked `select: false` and stripped in `toJSON`/`toObject`), normalized unique lowercase emails, generic `401` login failure messages with dummy-hash timing equalization, `req.session.regenerate()` during registration and login, `req.session.destroy()` and `tv.sid` cookie clearing during logout, and `express-rate-limit` on `/api/auth/login`, `/api/auth/register`, and `/api/auth/csrf-token`.
+  - *Automated tests (passing offline via `node --test` + Supertest with isolated test stores):* Password hashing using `bcryptjs` (cost `12` in runtime, `72`-byte input limit, `passwordHash` marked `select: false` and stripped in `toJSON`/`toObject`), normalized unique lowercase emails, generic `401` login failure messages with dummy-hash timing equalization, `req.session.regenerate()` during registration and login, `req.session.destroy()` and `tv.sid` cookie clearing during logout, and `express-rate-limit` on `/api/auth/login`, `/api/auth/register`, and `/api/auth/csrf-token`.
   - *Limitation:* Rate limiting currently uses `express-rate-limit`'s single-instance in-memory store (resets on restart/redeploy and is **not** distributed across multiple backend instances; a shared store such as Redis is required before horizontal scaling).
+- **T2 (Insecure Direct Object Reference - Owner-Only Phase 2 Scope):**
+  - *Automated tests (fake storage & in-memory Mongoose-validated repositories):* All `/api/documents*` endpoints require an authenticated session (`requireAuth`) and validate `ObjectId` format (`400` on invalid IDs). Queries filter strictly by `{ _id, ownerId }`, returning a uniform `404 Document not found` for both nonexistent IDs and documents owned by other users across metadata retrieval, download, and deletion.
+- **T6 (Malicious File Upload & Private Storage):**
+  - *Automated tests (fake Supabase client & in-memory repositories):* `POST /api/documents` enforces `requireAuth` and `requireCsrf` before `multer` memory buffering (single field `file`, `10 MB` limit), validates extensions and client MIME headers, verifies server-side binary signatures/structure (PDF header + `%%EOF`, PNG signature + `IHDR`, JPEG SOI/EOI, and strict non-binary UTF-8 for TXT), rejects empty/malformed/spoofed files, sanitizes display filenames, computes `sha256` before upload and verifies `sha256` on download, stores files in private Supabase Storage under server-generated `ownerId/uuid.ext` paths with `upsert: false`, verifies the bucket is private before storage operations, cleans up storage objects if metadata creation fails, never exposes `storagePath` or storage URLs, and serves downloads exclusively through backend proxying with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox`.
+  - *Limitation:* Live Supabase bucket verification and end-to-end storage round-trips against the remote `trustvault-documents` bucket require running the server locally with live network access and were not executed inside the offline test environment.
 - **T8 (Session Theft & CSRF):**
-  - *Automated tests & live Atlas verification:* `express-session` configured with `connect-mongo` v6 `MongoStore` (`MemoryStore` explicitly disabled) targeting database `trustvault`, collection `sessions`, `ttl: 86400` seconds, and native MongoDB TTL index (`expires=1`, `expireAfterSeconds=0`). Cookies configured with `httpOnly: true`, `sameSite: 'lax'` default (`sameSite: 'none'` restricted to `production`), and `secure: true` + `trust proxy: 1` behind TLS reverse proxies. Strict CORS allowlist (`credentials: true`, `X-CSRF-Token` allowed header) and session-bound synchronizer CSRF protection (`GET /api/auth/csrf-token`, `csrfTokenExpiresAt` 24h expiration, post-auth rotation, post-logout invalidation, and `crypto.timingSafeEqual` validation) enforced on `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/logout`.
+  - *Automated tests & live Atlas verification:* `express-session` configured with `connect-mongo` v6 `MongoStore` (`MemoryStore` explicitly disabled) targeting database `trustvault`, collection `sessions`, `ttl: 86400` seconds, and native MongoDB TTL index (`expires=1`, `expireAfterSeconds=0`). Cookies configured with `httpOnly: true`, `sameSite: 'lax'` default (`sameSite: 'none'` restricted to `production`), and `secure: true` + `trust proxy: 1` behind TLS reverse proxies. Strict CORS allowlist (`credentials: true`, `X-CSRF-Token` allowed header) and session-bound synchronizer CSRF protection (`GET /api/auth/csrf-token`, `csrfTokenExpiresAt` 24h expiration, post-auth rotation, post-logout invalidation, and `crypto.timingSafeEqual` validation) enforced on `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/documents`, and `DELETE /api/documents/:id`.
   - *Live MongoDB Atlas verification (`npm run verify:sessions`):* Confirmed `MongoStore` active (`MemoryStore` disabled), database `trustvault`, collection `sessions`, native TTL index (`expires=1`, `expireAfterSeconds=0`), `86400`s configured TTL, session persistence on registration, and session deletion + `401` invalidation on logout.
 - **T9 (Secrets & Configuration):**
-  - *Automated tests:* `.env` excluded in `.gitignore`, `.env.example` placeholders maintained, and `validateEnv` enforces strong `SESSION_SECRET` (minimum `32` chars, entropy and placeholder checks) and valid `MONGODB_URI` without printing secret values.
+  - *Automated tests:* `.env` excluded in `.gitignore`, `.env.example` placeholders maintained, and `validateEnv` enforces strong `SESSION_SECRET` (minimum `32` chars, entropy and placeholder checks), valid `MONGODB_URI`, and (when `requireSupabase: true`) valid `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_BUCKET` without printing secret values. Supabase client disables session persistence and token auto-refresh.
 
 ### Pending Phases (Not Yet Implemented)
-- **T2, T3, T4, T5, T6, T7, T10 (Document uploads, Supabase private storage, IDOR/ownership authorization, owner-controlled sharing, protected view-only preview rendering, immediate access revocation, tamper-evident audit logs, and frontend XSS controls):** Planned for Phases 2–6; not yet implemented.
+- **T3, T4, T5, T7, T10 (Owner-controlled document sharing, view vs. download separation with protected PDF page-image preview rendering, immediate access revocation, tamper-evident append-only audit logs, and frontend UI/XSS protections):** Planned for Phases 3–6; not yet implemented.
 

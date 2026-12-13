@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const session = require('express-session');
 const { User } = require('../../src/models/User');
+const { Document } = require('../../src/models/Document');
 
 /**
  * Isolated express-session Store for offline unit/Supertest testing.
@@ -128,8 +129,191 @@ class InMemoryUserRepository {
 
 const TEST_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
+/**
+ * Isolated in-memory document repository backed by Mongoose Document validation.
+ */
+class InMemoryDocumentRepository {
+  constructor() {
+    this.records = new Map();
+    this.failNextCreate = false;
+    this.failNextDelete = false;
+  }
+
+  async create({ ownerId, originalName, storagePath, mimeType, size, sha256 }) {
+    if (this.failNextCreate) {
+      this.failNextCreate = false;
+      throw new Error('Simulated database insert failure');
+    }
+
+    const doc = new Document({
+      ownerId,
+      originalName,
+      storagePath,
+      mimeType,
+      size,
+      sha256,
+    });
+    await doc.validate();
+
+    for (const existing of this.records.values()) {
+      if (existing.storagePath === doc.storagePath) {
+        const conflict = new Error('Document storage path conflict');
+        conflict.statusCode = 409;
+        throw conflict;
+      }
+    }
+
+    const now = new Date();
+    const stored = {
+      _id: doc._id,
+      id: String(doc._id),
+      ownerId: String(doc.ownerId),
+      originalName: doc.originalName,
+      storagePath: doc.storagePath,
+      mimeType: doc.mimeType,
+      size: doc.size,
+      sha256: doc.sha256,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.records.set(stored.id, stored);
+    return this.toPublic(stored);
+  }
+
+  async findAllByOwner(ownerId) {
+    return Array.from(this.records.values())
+      .filter((r) => r.ownerId === String(ownerId))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.toPublic(r));
+  }
+
+  async findOwnedById(id, ownerId) {
+    const record = this.records.get(String(id));
+    if (!record || record.ownerId !== String(ownerId)) return null;
+    return this.toPublic(record);
+  }
+
+  async findOwnedByIdWithStoragePath(id, ownerId) {
+    const record = this.records.get(String(id));
+    if (!record || record.ownerId !== String(ownerId)) return null;
+    return {
+      document: this.toPublic(record),
+      storagePath: record.storagePath,
+    };
+  }
+
+  async deleteOwnedById(id, ownerId) {
+    if (this.failNextDelete) {
+      this.failNextDelete = false;
+      throw new Error('Simulated database delete failure');
+    }
+    const record = this.records.get(String(id));
+    if (!record || record.ownerId !== String(ownerId)) return null;
+    this.records.delete(String(id));
+    return this.toPublic(record);
+  }
+
+  toPublic(record) {
+    return {
+      id: record.id,
+      ownerId: record.ownerId,
+      originalName: record.originalName,
+      mimeType: record.mimeType,
+      size: record.size,
+      sha256: record.sha256,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+}
+
+/**
+ * Fake Supabase Storage client for offline unit and Supertest tests.
+ */
+class FakeSupabaseClient {
+  constructor(options = {}) {
+    this.bucketName = options.bucketName || 'trustvault-documents';
+    this.bucketPublic = Boolean(options.bucketPublic);
+    this.bucketMissing = Boolean(options.bucketMissing);
+    this.objects = new Map();
+    this.uploadCalls = [];
+    this.removedPaths = [];
+    this.failUpload = false;
+    this.failDownload = false;
+    this.failDelete = false;
+
+    const self = this;
+    this.storage = {
+      async getBucket(name) {
+        if (self.bucketMissing || name !== self.bucketName) {
+          return { data: null, error: { message: 'Bucket not found' } };
+        }
+        return {
+          data: { id: name, name, public: self.bucketPublic },
+          error: null,
+        };
+      },
+
+      from(bucket) {
+        return {
+          async upload(path, buffer, opts) {
+            self.uploadCalls.push({ bucket, path, opts });
+            if (self.failUpload) {
+              return { data: null, error: { message: 'Simulated storage upload error' } };
+            }
+            if (!opts?.upsert && self.objects.has(path)) {
+              return { data: null, error: { message: 'Resource already exists' } };
+            }
+            self.objects.set(path, {
+              buffer: Buffer.from(buffer),
+              contentType: opts?.contentType,
+            });
+            return { data: { path }, error: null };
+          },
+
+          async download(path) {
+            if (self.failDownload) {
+              return { data: null, error: { message: 'Simulated storage download error' } };
+            }
+            const entry = self.objects.get(path);
+            if (!entry) {
+              return { data: null, error: { message: 'Object not found' } };
+            }
+            return {
+              data: new Blob([entry.buffer]),
+              error: null,
+            };
+          },
+
+          async remove(paths) {
+            if (self.failDelete) {
+              return { data: null, error: { message: 'Simulated storage delete error' } };
+            }
+            for (const p of paths) {
+              self.removedPaths.push(p);
+              self.objects.delete(p);
+            }
+            return { data: paths, error: null };
+          },
+
+          getPublicUrl() {
+            throw new Error('getPublicUrl must never be called on private storage');
+          },
+
+          createSignedUrl() {
+            throw new Error('createSignedUrl must never be called for unrestricted URLs');
+          },
+        };
+      },
+    };
+  }
+}
+
 module.exports = {
   TestSessionStore,
   InMemoryUserRepository,
+  InMemoryDocumentRepository,
+  FakeSupabaseClient,
   TEST_SESSION_SECRET,
 };
